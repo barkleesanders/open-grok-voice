@@ -1,7 +1,7 @@
 {
   "dependencies": {
     "better-auth": "1.7.25",
-    "hono": "^4.13.11",
+    "hono": "^4.13.26",
     "zod": "^4.1.13"
   },
   "description": "Outbound phone calls for xAI Grok Voice (an inbound-only speech-to-speech agent), by having Telnyx originate both legs and bridge them carrier-side.",
