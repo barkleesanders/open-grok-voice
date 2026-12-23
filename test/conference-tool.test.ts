@@ -1,6 +1,6 @@
 // Conference tool declaration, dispatch, and guardrail tests.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/index';
 import {
   CONFERENCE_DIRECTIVE,
@@ -165,23 +165,60 @@ describe('operator guardrail for conference without participants', () => {
     expect(body.detail).toContain('Task asks to conference someone');
   });
 
-  // NOTE: The following tests verify the guardrail allows legitimate calls through,
-  // but they require full Durable Object infrastructure which isn't available in the
-  // test environment. The critical guardrail rejection cases are tested above.
-  // In a real deployment, these success paths are covered by integration tests.
+  // The success paths run through the fake Durable Object namespace from testEnv(),
+  // but CallSession's /start still dials Telnyx with the global fetch. Stub only that
+  // outbound call so these tests never reach the real network; restored in afterEach.
+  describe('success paths (Telnyx dial stubbed)', () => {
+    let fetchMock: ReturnType<typeof vi.fn>;
 
-  it.skip('accepts call with conference language when participants are provided', async () => {
-    // Requires DO: would test that providing participants bypasses the guardrail
-    const response = await placeCall({
-      to: '+14155550123',
-      task: 'Call the dentist and conference in my supervisor if needed',
-      participants: ['+14155550199'],
+    beforeEach(() => {
+      fetchMock = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: {
+                call_control_id: 'test-call-control-id',
+                call_leg_id: 'test-leg-id',
+                call_session_id: 'test-session-id',
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
     });
 
-    expect(response.status).toBe(202);
-    const body = (await response.json()) as Record<string, unknown>;
-    expect(body.status).toBe('dialing');
-    expect(body.callId).toBeDefined();
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('accepts call with conference language when participants are provided', async () => {
+      const response = await placeCall({
+        to: '+14155550123',
+        task: 'Call the dentist and conference in my supervisor if needed',
+        participants: ['+14155550199'],
+      });
+
+      expect(response.status).toBe(202);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(body.status).toBe('dialing');
+      expect(body.callId).toBeDefined();
+      expect(fetchMock).toHaveBeenCalled();
+    });
+
+    it('accepts call without conference keywords', async () => {
+      const response = await placeCall({
+        to: '+14155550123',
+        task: 'Call the dentist and reschedule my appointment',
+        participants: [],
+      });
+
+      expect(response.status).toBe(202);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(body.status).toBe('dialing');
+      expect(body.callId).toBeDefined();
+      expect(fetchMock).toHaveBeenCalled();
+    });
   });
 
   it('accepts call with conference language but task makes it clear AI should ask', async () => {
@@ -195,18 +232,5 @@ describe('operator guardrail for conference without participants', () => {
     // But our heuristic is simple, so this will be rejected. That's acceptable -
     // the operator can provide the number or rephrase to avoid the keywords.
     expect(response.status).toBe(502);
-  });
-
-  it.skip('accepts call without conference keywords', async () => {
-    // Requires DO: would test that calls without conference keywords pass through
-    const response = await placeCall({
-      to: '+14155550123',
-      task: 'Call the dentist and reschedule my appointment',
-      participants: [],
-    });
-
-    expect(response.status).toBe(202);
-    const body = (await response.json()) as Record<string, unknown>;
-    expect(body.status).toBe('dialing');
   });
 });
